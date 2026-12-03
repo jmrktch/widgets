@@ -39,7 +39,9 @@ function imageTarget(file, theme) {
 
 function rasterScaleFor(file) {
   const source = relative(file);
-  return source === "dividends.html" || source === "heatmap.html" ? LARGE_PANEL_RASTER_SCALE : RASTER_SCALE;
+  return ["dividends.html", "heatmap.html", "mining-heatmap.html"].includes(source)
+    ? LARGE_PANEL_RASTER_SCALE
+    : RASTER_SCALE;
 }
 
 async function capture(page, file, theme, rasterScale) {
