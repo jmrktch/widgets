@@ -13,6 +13,7 @@ const {
 } = require("../lib/focus-client");
 const { readSymbols, readSymbolMeta } = require("../lib/store");
 const { runRefreshCookieJob } = require("./refresh-cookie-job");
+const materialCommodities = require("../materials-commodities.json");
 
 const ROOT = path.join(__dirname, "..");
 // Local development publishes through the Express public directory. The
@@ -321,6 +322,7 @@ function buildHeatmap(symbols, quotes, contractDetails) {
       sector: detail.sector || "Unclassified",
       industry: detail.industry || null,
       subIndustry: detail.subIndustry || null,
+      ...(materialCommodities.bySymbol[code] && { commodities: materialCommodities.bySymbol[code] }),
       weight: quote.marketCap,
       marketCap: quote.marketCap,
       changePercent: quote.changePercent,
@@ -395,7 +397,8 @@ function publishTickerResources(symbols, quotes, charts, contractDetails) {
       symbol,
       quote,
       candles5m5d,
-      contract: detailsByTicker.get(symbol) || null
+      contract: detailsByTicker.get(symbol) || null,
+      ...(materialCommodities.bySymbol[symbol] && { commodities: materialCommodities.bySymbol[symbol] })
     });
     publishedSymbols.push(symbol);
   }
@@ -406,7 +409,14 @@ function publishTickerResources(symbols, quotes, charts, contractDetails) {
     requestedSymbols: symbols,
     publishedSymbols,
     unavailableSymbols: symbols.filter((symbol) => !publishedSymbols.includes(symbol)),
-    tickerResource: "tickers/{symbol}.json"
+    tickerResource: "tickers/{symbol}.json",
+    commodityFundamentals: {
+      source: materialCommodities.source,
+      collectedAt: materialCommodities.collectedAt,
+      bySymbol: Object.fromEntries(symbols
+        .filter((symbol) => materialCommodities.bySymbol[symbol])
+        .map((symbol) => [symbol, materialCommodities.bySymbol[symbol]]))
+    }
   });
   return { files: publishedSymbols.length, unavailable: symbols.length - publishedSymbols.length };
 }

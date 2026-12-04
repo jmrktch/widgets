@@ -176,6 +176,13 @@ function heatmapPanel(data) {
   return shell(title, `${header}${sectionTitle(title)}<div class="snapshot-heatmap-tiles" style="font-size:0;line-height:0;overflow:hidden">${blocks || `<div style="padding:30px;color:#7b8793;font-size:12px;line-height:17px">No heatmap data.</div>`}</div>`, "1:1");
 }
 
+function miningCommodityGroup(commodities) {
+  if ((commodities?.all?.length || 0) >= 9) return "Diversified";
+  const primary = commodities?.primary?.trim();
+  if (!primary) return "Not Specified";
+  return primary.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
 function miningHeatmapPanel(data) {
   const materials = (data?.sectors || [])
     .filter((sector) => canonicalSectorName(sector.name) === "Materials")
@@ -184,7 +191,7 @@ function miningHeatmapPanel(data) {
   for (const stock of materials) {
     const weight = num(stock.marketCap ?? stock.weight);
     if (!stock.code || weight === null || weight <= 0) continue;
-    const name = stock.subIndustry?.trim() || stock.industry?.trim() || "Unclassified";
+    const name = miningCommodityGroup(stock.commodities);
     if (!groups.has(name)) groups.set(name, { name, weight: 0, stocks: [] });
     const group = groups.get(name);
     group.weight += weight;
@@ -211,14 +218,11 @@ function miningHeatmapPanel(data) {
       const tiles = splitTreemap(group.stocks, 0, 0, 100, 100, width * 12 > tileHeight)
         .map((stock) => heatmapStockTile(stock, width, tileHeight, true))
         .join("");
-      const label = group.name === "Paper & Plastic Packaging Products & Materials"
-        ? "Paper & Plastic Packaging"
-        : group.name;
-      return `<td title="${esc(group.name)}" valign="top" style="width:${width.toFixed(3)}%;border:1px solid #fff;padding:0"><div style="box-sizing:border-box;height:${headerHeight}px;padding:4px 6px;background:#e7e9ec;display:flex;align-items:center;color:#111b24;font-size:14px;line-height:16px;font-weight:700">${esc(label)}</div><div style="position:relative;height:${tileHeight.toFixed(2)}px;overflow:hidden">${tiles}</div></td>`;
+      return `<td title="${esc(group.name)}" valign="top" style="width:${width.toFixed(3)}%;border:1px solid #fff;padding:0"><div style="box-sizing:border-box;height:${headerHeight}px;padding:4px 6px;background:#e7e9ec;display:flex;align-items:center;color:#111b24;font-size:14px;line-height:16px;font-weight:700">${esc(group.name)}</div><div style="position:relative;height:${tileHeight.toFixed(2)}px;overflow:hidden">${tiles}</div></td>`;
     }).join("");
     return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed"><tr>${columns}</tr></table>`;
   }).join("");
-  const subtitle = '<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by sub-industry</p>';
+  const subtitle = '<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by commodity</p>';
   const body = blocks || '<div style="padding:30px;color:#7b8793;font-size:12px;line-height:17px">No Materials heatmap data.</div>';
   return shell(MINING_HEATMAP_TITLE, `${sectionTitle(MINING_HEATMAP_TITLE)}${subtitle}<div class="snapshot-heatmap-tiles" style="position:relative;height:${height}px;font-size:0;line-height:0;overflow:hidden">${body}</div>`, "1:1");
 }
