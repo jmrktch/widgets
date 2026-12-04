@@ -189,8 +189,9 @@ function miningHeatmapPanel(data) {
     .flatMap((sector) => sector.stocks || []);
   const groups = new Map();
   for (const stock of materials) {
-    const weight = num(stock.marketCap ?? stock.weight);
-    if (!stock.code || weight === null || weight <= 0) continue;
+    const marketCap = num(stock.marketCap ?? stock.weight);
+    if (!stock.code || marketCap === null || marketCap <= 0) continue;
+    const weight = Math.sqrt(marketCap);
     const name = miningCommodityGroup(stock.commodities);
     if (!groups.has(name)) groups.set(name, { name, weight: 0, stocks: [] });
     const group = groups.get(name);
@@ -205,7 +206,7 @@ function miningHeatmapPanel(data) {
     rows.push(sortedGroups.slice(index, index + 7));
   }
   const totalWeight = sortedGroups.reduce((sum, group) => sum + group.weight, 0);
-  // Keep the smaller groups readable in the JPEG, with cap-weighted tiles inside each group.
+  // Keep smaller groups readable in the JPEG while using square-root weights for their tiles.
   const minimumHeight = Math.min(140, height / Math.max(rows.length, 1));
   const headerHeight = 42;
   const blocks = rows.map((row) => {
@@ -222,7 +223,7 @@ function miningHeatmapPanel(data) {
     }).join("");
     return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed"><tr>${columns}</tr></table>`;
   }).join("");
-  const subtitle = '<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by commodity</p>';
+  const subtitle = '<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by commodity. Tile size uses the square root of market cap.</p>';
   const body = blocks || '<div style="padding:30px;color:#7b8793;font-size:12px;line-height:17px">No Materials heatmap data.</div>';
   return shell(MINING_HEATMAP_TITLE, `${sectionTitle(MINING_HEATMAP_TITLE)}${subtitle}<div class="snapshot-heatmap-tiles" style="position:relative;height:${height}px;font-size:0;line-height:0;overflow:hidden">${body}</div>`, "1:1");
 }
