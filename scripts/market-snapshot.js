@@ -14,6 +14,7 @@ const {
 const { readSymbols, readSymbolMeta } = require("../lib/store");
 const { runRefreshCookieJob } = require("./refresh-cookie-job");
 const materialCommodities = require("../materials-commodities.json");
+const miningUniverse = require("../mining-top500-universe.json");
 
 const ROOT = path.join(__dirname, "..");
 // Local development publishes through the Express public directory. The
@@ -309,7 +310,7 @@ async function collectContractDetails(symbols) {
   return { values, failures };
 }
 
-function buildHeatmap(symbols, quotes, contractDetails) {
+function buildHeatmap(symbols, quotes, contractDetails, commoditiesBySymbol = materialCommodities.bySymbol) {
   const quotesByTicker = new Map(quotes.map((quote) => [quote.ticker, quote]));
   const detailsByTicker = new Map(contractDetails.map((detail) => [detail.ticker, detail]));
   const stocks = symbols.map((code) => {
@@ -322,7 +323,7 @@ function buildHeatmap(symbols, quotes, contractDetails) {
       sector: detail.sector || "Unclassified",
       industry: detail.industry || null,
       subIndustry: detail.subIndustry || null,
-      ...(materialCommodities.bySymbol[code] && { commodities: materialCommodities.bySymbol[code] }),
+      ...(commoditiesBySymbol[code] && { commodities: commoditiesBySymbol[code] }),
       weight: quote.marketCap,
       marketCap: quote.marketCap,
       changePercent: quote.changePercent,
@@ -357,6 +358,57 @@ function buildHeatmap(symbols, quotes, contractDetails) {
     stocks: sectors.flatMap((sector) => sector.stocks),
     sectors
   };
+}
+
+async function collectMiningHeatmap(baseSymbols, baseQuotes) {
+  const base = new Set(baseSymbols);
+  const materials = miningUniverse.materials;
+  const additionalSymbols = materials.map((stock) => stock.symbol).filter((symbol) => !base.has(symbol));
+  const extraQuotes = [];
+  const batchSize = 4;
+  let quoteRequests = 0;
+  let stoppedOnHttp = null;
+  for (let offset = 0; offset < additionalSymbols.length; offset += batchSize) {
+    const batch = additionalSymbols.slice(offset, offset + batchSize);
+    quoteRequests += batch.length;
+    const results = await Promise.allSettled(batch.map((symbol) => fetchQuoteForSymbol(symbol, {
+      productType: "Stock",
+      exchange: "XASX",
+      totmOnly: true
+    })));
+    for (const result of results) {
+      if (result.status === "fulfilled" && result.value) extraQuotes.push(result.value);
+      if (result.status === "rejected" && [401, 403, 429, 503].includes(result.reason?.status)) {
+        stoppedOnHttp = result.reason.status;
+      }
+    }
+    if (stoppedOnHttp) break;
+    if (offset + batchSize < additionalSymbols.length) await sleep(Math.max(250, BATCH_PAUSE_MS));
+  }
+
+  const details = materials.map((stock) => ({
+    ticker: stock.symbol,
+    productType: "Stock",
+    exchange: "XASX",
+    sector: stock.sector,
+    industry: stock.industry
+  }));
+  const commodities = Object.fromEntries(materials.map((stock) => [stock.symbol, stock.commodities]));
+  const symbols = materials.map((stock) => stock.symbol);
+  const heatmap = buildHeatmap(symbols, [...baseQuotes, ...extraQuotes], details, commodities);
+  const available = new Set(heatmap.stocks.map((stock) => stock.code));
+  const unavailableSymbols = symbols.filter((symbol) => !available.has(symbol));
+  if (unavailableSymbols.length) {
+    console.warn(`[market-snapshot] Mining heatmap: ${available.size}/${symbols.length} Materials quotes available${stoppedOnHttp ? `; stopped new quote requests on HTTP ${stoppedOnHttp}` : ""}.`);
+  }
+  const coverage = { expected: symbols.length, available: available.size, unavailableSymbols };
+  const file = writeJsonAtomic("content/mining-heatmap.json", {
+    ...heatmap,
+    source: "Focus ranked ASX Top 500 Materials and snapshot quotes",
+    universe: { size: miningUniverse.rankedSymbols.length, rankedAt: miningUniverse.collectedAt },
+    coverage
+  });
+  return { files: [file], ...coverage, additionalQuoteRequests: quoteRequests, stoppedOnHttp };
 }
 
 async function collectScans() {
@@ -457,6 +509,7 @@ async function runSnapshot() {
         "Supplied ASX Top 200 5-minute / 5-day candles",
         "GOLD, AU1YY, US1YY, OOO benchmark quotes",
         "Ticker-derived stock Heatmap, media, raises, next-14-day dividends",
+        "Top 500 Materials heatmap with quote-only collection for additional tickers",
         "Platform-configured scans excluding unusual volume"
       ],
       outputDirectory: path.relative(ROOT, OUTPUT_DIR).replace(/\\/g, "/")
@@ -519,6 +572,9 @@ async function runSnapshot() {
     return collectFastSections(tickerHeatmap);
   });
   await runTask(manifest, "scans", collectScans);
+  if (Object.values(manifest.datasets).every((dataset) => dataset.ok)) {
+    await runTask(manifest, "miningHeatmap", () => collectMiningHeatmap(symbols, quoteResult.values));
+  }
 
   manifest.finishedAt = new Date().toISOString();
   manifest.totalDurationMs = Date.now() - new Date(manifest.generatedAt).getTime();

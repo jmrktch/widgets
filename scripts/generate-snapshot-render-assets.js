@@ -14,7 +14,6 @@ const OUTPUT = path.resolve(ROOT, process.env.SNAPSHOT_RENDER_OUTPUT_DIR || "pub
 const LOGO_DATA_URL = `data:image/png;base64,${fs.readFileSync(path.join(ROOT, "public", "marketech_focus_logo.png")).toString("base64")}`;
 const SCANS = ["top-gainers", "top-losers", "gapped-up", "gapped-down", "trading-halt", "52-week-high", "52-week-low", "rsi-oversold", "rsi-overbought"];
 const BENCHMARKS = ["GOLD", "AU1YY", "US1YY", "OOO", "A200"];
-const MINING_HEATMAP_TITLE = "ASX Top 200 Materials Heatmap";
 const SCAN_TITLES = { "top-gainers": "Top Gainers", "top-losers": "Top Losers", "gapped-up": "Gapped Up", "gapped-down": "Gapped Down", "trading-halt": "Trading Halts", "52-week-high": "52-Week Highs", "52-week-low": "52-Week Lows", "rsi-oversold": "RSI Oversold", "rsi-overbought": "RSI Overbought" };
 const SCAN_SUBTITLES = {
   "top-gainers": "Top gainers among the AU 500.",
@@ -183,7 +182,7 @@ function miningCommodityGroup(commodities) {
   return primary.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
-function miningHeatmapPanel(data) {
+function miningHeatmapPanel(data, title) {
   const materials = (data?.sectors || [])
     .filter((sector) => canonicalSectorName(sector.name) === "Materials")
     .flatMap((sector) => sector.stocks || []);
@@ -223,9 +222,13 @@ function miningHeatmapPanel(data) {
     }).join("");
     return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed"><tr>${columns}</tr></table>`;
   }).join("");
-  const subtitle = '<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by commodity. Tile size uses the square root of market cap.</p>';
+  const coverage = data.coverage;
+  const coverageNote = coverage && coverage.available < coverage.expected
+    ? ` Showing ${coverage.available} of ${coverage.expected} Materials stocks.`
+    : "";
+  const subtitle = `<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by commodity. Tile size uses the square root of market cap.${esc(coverageNote)}</p>`;
   const body = blocks || '<div style="padding:30px;color:#7b8793;font-size:12px;line-height:17px">No Materials heatmap data.</div>';
-  return shell(MINING_HEATMAP_TITLE, `${sectionTitle(MINING_HEATMAP_TITLE)}${subtitle}<div class="snapshot-heatmap-tiles" style="position:relative;height:${height}px;font-size:0;line-height:0;overflow:hidden">${body}</div>`, "1:1");
+  return shell(title, `${sectionTitle(title)}${subtitle}<div class="snapshot-heatmap-tiles" style="font-size:0;line-height:0;overflow:hidden">${body}</div>`, "1:1");
 }
 function socialDate(value) { const d = new Date(value); return Number.isNaN(d) ? "" : new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", day: "2-digit", month: "short" }).format(d); }
 function socialMountain(candles) {
@@ -258,10 +261,13 @@ function main() {
   for (const key of SCANS) { write(`scans/${key}.html`, scanPanel(key, read(`scans/${key}.json`))); links.push([SCAN_TITLES[key], `scans/${key}.html`]); }
   write("dividends.html", dividendsPanel(read("content/dividends.json"))); write("raises.html", raisesPanel(read("content/raises.json"))); write("media.html", mediaPanel(read("content/media.json")));
   const heatmap = read("content/heatmap.json");
+  const miningFile = "content/mining-heatmap.json";
+  const miningHeatmap = fs.existsSync(path.join(SOURCE, miningFile)) ? read(miningFile) : heatmap;
+  const miningTitle = miningHeatmap.universe?.size === 500 ? "ASX Top 500 Materials Heatmap" : "ASX Top 200 Materials Heatmap";
   write("heatmap.html", heatmapPanel(heatmap));
-  write("mining-heatmap.html", miningHeatmapPanel(heatmap));
+  write("mining-heatmap.html", miningHeatmapPanel(miningHeatmap, miningTitle));
   for (const symbol of BENCHMARKS) { write(`benchmarks/${symbol}.html`, benchmarkPanel(symbol, read(`benchmarks/${symbol}.json`))); }
-  const panels = [["Australian Top 200 Heatmap", "heatmap.html"], [MINING_HEATMAP_TITLE, "mining-heatmap.html"], ["Media Snapshot", "media.html"], ["Upcoming Dividends", "dividends.html"], ["Current Capital Raises", "raises.html"], ...links, ...BENCHMARKS.map((symbol) => [`${symbol} Benchmark`, `benchmarks/${symbol}.html`])];
+  const panels = [["Australian Top 200 Heatmap", "heatmap.html"], [miningTitle, "mining-heatmap.html"], ["Media Snapshot", "media.html"], ["Upcoming Dividends", "dividends.html"], ["Current Capital Raises", "raises.html"], ...links, ...BENCHMARKS.map((symbol) => [`${symbol} Benchmark`, `benchmarks/${symbol}.html`])];
   const list = panels.map(([name, href]) => `<li style="margin:10px 0"><a href="${href}" style="color:#174889;font-size:17px;text-decoration:none;font-weight:700">${esc(name)}</a></li>`).join("");
   write("index.html", shell("Focus Snapshot Renders", `<ul style="margin:0;padding-left:22px">${list}</ul>`, "16:9", false));
   write("manifest.json", `${JSON.stringify({ generatedAt: new Date().toISOString(), sourceGeneratedAt: manifest.generatedAt || null, output: path.relative(ROOT, OUTPUT).replace(/\\/g, "/"), files: 1 + panels.length }, null, 2)}\n`);
