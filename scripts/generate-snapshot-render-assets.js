@@ -75,6 +75,7 @@ html.dark [style*="color:#137a4b"],html.dark [style*="color:#138756"],html.dark 
 html.dark [style*="color:#c23a31"],html.dark [style*="color:#c8463a"],html.dark [style*="color:#d34e41"]{color:#ff745f!important}
 html.dark .snapshot-heatmap-tile{background:var(--heatmap-dark-background)!important}
 html.dark .snapshot-heatmap-tile :is(strong,em){color:var(--heatmap-dark-text)!important}
+html.dark .snapshot-mining-heatmap-group{outline-color:#000!important}
 html.dark [style*="stroke:#aab5bf"]{stroke:#777d86!important}
 html.dark [stroke="#138756"]{stroke:#47bd86!important}
 html.dark [stroke="#c8463a"]{stroke:#ff745f!important}
@@ -149,28 +150,30 @@ function heatmapColors(value) {
 function canonicalSectorName(value) { const text = String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, ""); if (text.includes("financial")) return "Financials"; if (text.includes("material")) return "Materials"; if (text.includes("health")) return "Health Care"; if (text.includes("consumerdiscretionary")) return "Consumer Discretionary"; if (text.includes("realestate")) return "Real Estate"; if (text.includes("energy")) return "Energy"; if (text.includes("industrial")) return "Industrials"; if (text.includes("communication")) return "Communication"; if (text.includes("consumerstaple")) return "Consumer Staples"; if (text.includes("information") || text.includes("technology")) return "Information"; if (text.includes("utilit")) return "Utilities"; return "Unknown"; }
 function splitTreemap(items, x, y, width, height, horizontal = false) { if (!items.length) return []; if (items.length === 1) return [{ ...items[0], x, y, width, height }]; const sorted = [...items].sort((a, b) => (num(b.weight) || 0) - (num(a.weight) || 0)); const total = sorted.reduce((sum, item) => sum + (num(item.weight) || 0), 0); if (!total) { const size = horizontal ? width / sorted.length : height / sorted.length; return sorted.flatMap((item, index) => horizontal ? splitTreemap([item], x + index * size, y, size, height, !horizontal) : splitTreemap([item], x, y + index * size, width, size, !horizontal)); } let splitIndex = 1, running = num(sorted[0].weight) || 0; for (let index = 1; index < sorted.length - 1; index += 1) { const next = running + (num(sorted[index].weight) || 0); if (Math.abs(total / 2 - next) > Math.abs(total / 2 - running)) break; running = next; splitIndex = index + 1; } const first = sorted.slice(0, splitIndex), second = sorted.slice(splitIndex), firstShare = running / total; if (horizontal) { const firstWidth = width * firstShare; return [...splitTreemap(first, x, y, firstWidth, height, !horizontal), ...splitTreemap(second, x + firstWidth, y, width - firstWidth, height, !horizontal)]; } const firstHeight = height * firstShare; return [...splitTreemap(first, x, y, width, firstHeight, !horizontal), ...splitTreemap(second, x, y + firstHeight, width, height - firstHeight, !horizontal)]; }
 function weightedWidths(items, minWidth) { const total = items.reduce((sum, item) => sum + (num(item.weight) || 0), 0); const raw = items.map((item) => total ? ((num(item.weight) || 0) / total) * 100 : 100 / items.length); const lockedTotal = raw.reduce((sum, width) => sum + Math.min(width, minWidth), 0); if (lockedTotal >= 100) return items.map(() => 100 / items.length); const flexibleTotal = raw.reduce((sum, width) => sum + Math.max(0, width - minWidth), 0) || 1, remaining = 100 - items.length * minWidth; return raw.map((width) => minWidth + (Math.max(0, width - minWidth) / flexibleTotal) * remaining); }
-function heatmapTextSize(widthPct, heightPct, sectorWidthPct, rowHeightPx) { const widthPx = 1200 * (sectorWidthPct / 100) * (widthPct / 100), heightPx = rowHeightPx * (heightPct / 100); if (widthPx < 48 || heightPx < 32) return { show: false, showPercent: false, fontSize: 0 }; if (widthPx < 64 || heightPx < 42) return { show: true, showPercent: false, fontSize: 13 }; if (widthPx < 82 || heightPx < 54) return { show: true, showPercent: true, fontSize: 14 }; return { show: true, showPercent: true, fontSize: 15 }; }
+function heatmapTextSize(widthPx, heightPx) { if (widthPx < 48 || heightPx < 32) return { show: false, showPercent: false, fontSize: 0 }; if (widthPx < 64 || heightPx < 42) return { show: true, showPercent: false, fontSize: 13 }; if (widthPx < 82 || heightPx < 54) return { show: true, showPercent: true, fontSize: 14 }; return { show: true, showPercent: true, fontSize: 15 }; }
 const HEATMAP_HEADING_BOTTOM = 26; // 4px offset, 18px line height and 4px padding
-function heatmapStockTile(stock, sectorWidth, rowHeight, { showTooltips, reserveHeadingSpace }) {
-  const headingInset = reserveHeadingSpace ? Math.max(0, HEATMAP_HEADING_BOTTOM - rowHeight * stock.y / 100) : 0;
-  const labelHeight = stock.height - headingInset * 100 / (rowHeight || 1);
-  const text = heatmapTextSize(stock.width, labelHeight, sectorWidth, rowHeight);
+function heatmapStockTile(stock, groupWidth, groupHeight, { showTooltips, reserveHeadingSpace } = {}) {
+  const headingInset = reserveHeadingSpace ? Math.max(0, HEATMAP_HEADING_BOTTOM - groupHeight * stock.y / 100) : 0;
+  const text = heatmapTextSize(groupWidth * (stock.width / 100), groupHeight * (stock.height / 100) - headingInset);
   const label = text.show ? `<strong style="display:block;color:#111b24;font-size:${text.fontSize}px;line-height:${Math.max(text.fontSize + 1, 14)}px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(stock.code)}</strong>${text.showPercent ? `<em style="display:block;color:#111b24;font-size:${Math.min(13, Math.max(text.fontSize - 2, 12))}px;line-height:${Math.max(text.fontSize - 1, 13)}px;font-style:normal;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(pct(stock.changePercent))}</em>` : ""}` : "";
   const tooltip = showTooltips ? ` title="${esc(`${stock.code} ${pct(stock.changePercent)}`)}"` : "";
   const padding = headingInset && label ? `${Math.ceil(headingInset) + 3}px 3px 3px` : "3px";
   const [lightBackground, darkBackground, darkText] = heatmapColors(stock.changePercent);
   return `<span class="snapshot-heatmap-tile"${tooltip} style="position:absolute;box-sizing:border-box;left:${stock.x.toFixed(3)}%;top:${stock.y.toFixed(3)}%;width:${stock.width.toFixed(3)}%;height:${stock.height.toFixed(3)}%;border:1px solid rgba(255,255,255,.72);padding:0;overflow:hidden;background:${lightBackground};--heatmap-dark-background:${darkBackground};--heatmap-dark-text:${darkText}"><span style="display:table;width:100%;height:100%"><span style="display:table-cell;vertical-align:middle;text-align:center;padding:${padding}">${label}</span></span></span>`;
 }
-function heatmapGroupRow(groups, rowIndex, rowHeight, { tileLimit, showTooltips = false, reserveHeadingSpace = false } = {}) {
+function heatmapGroupHeading(name) {
+  return `<div style="position:absolute;top:4px;left:4px;z-index:3;max-width:90%;padding:2px 4px;background:rgba(255,255,255,.64);color:#111b24;font-size:15px;line-height:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(name)}</div>`;
+}
+
+function heatmapGroupRow(groups, rowIndex, rowHeight, tileLimit) {
   const widths = weightedWidths(groups, rowIndex === 0 ? 34 : rowIndex === 1 ? 15 : 12);
   const columns = groups.map((group, index) => {
     const width = widths[index];
-    const stocks = tileLimit === undefined ? group.stocks : group.stocks.slice(0, tileLimit);
+    const stocks = group.stocks.slice(0, tileLimit);
     const tiles = splitTreemap(stocks, 0, 0, 100, 100)
-      .map((stock) => heatmapStockTile(stock, width, rowHeight, { showTooltips, reserveHeadingSpace }))
+      .map((stock) => heatmapStockTile(stock, 1200 * (width / 100), rowHeight))
       .join("");
-    const tooltip = showTooltips ? ` title="${esc(group.name)}"` : "";
-    return `<td${tooltip} valign="top" style="width:${width.toFixed(3)}%;height:${rowHeight.toFixed(0)}px;border:1px solid #fff;vertical-align:top"><div style="position:relative;width:100%;height:${rowHeight.toFixed(0)}px;overflow:hidden"><div style="position:absolute;top:4px;left:4px;z-index:3;max-width:90%;padding:2px 4px;background:rgba(255,255,255,.64);color:#111b24;font-size:15px;line-height:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(group.name)}</div>${tiles}</div></td>`;
+    return `<td valign="top" style="width:${width.toFixed(3)}%;height:${rowHeight.toFixed(0)}px;border:1px solid #fff;vertical-align:top"><div style="position:relative;width:100%;height:${rowHeight.toFixed(0)}px;overflow:hidden">${heatmapGroupHeading(group.name)}${tiles}</div></td>`;
   }).join("");
   return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="width:100%;height:${rowHeight.toFixed(0)}px;border-collapse:collapse;table-layout:fixed"><tr>${columns}</tr></table>`;
 }
@@ -201,7 +204,7 @@ function heatmapPanel(data) {
   const totalWeight = rows.flat().reduce((sum, sector) => sum + sector.weight, 0) || 1, treemapHeight = 900;
   const blocks = rows.map((row, rowIndex) => {
     const rowWeight = row.reduce((sum, sector) => sum + sector.weight, 0);
-    return heatmapGroupRow(row, rowIndex, treemapHeight * (rowWeight / totalWeight), { tileLimit: 34 });
+    return heatmapGroupRow(row, rowIndex, treemapHeight * (rowWeight / totalWeight), 34);
   }).join("");
   const arrow = a200Change > 0 ? "▲" : a200Change < 0 ? "▼" : "";
   const header = `<div style="margin:0 0 7px;text-align:center"><div style="display:inline-block;margin:0 0 3px;padding:2px 6px;color:#17212b;font-size:17px;line-height:23px;font-weight:700;border:1px solid #111111">A200, Solactive Australia 200 Index</div><div style="color:${changeColor};font-size:15px;line-height:20px;font-weight:400">${esc(price(a200Price))}&nbsp;&nbsp;${arrow ? `${arrow} ` : ""}${esc(signed(a200Change))}&nbsp;&nbsp;${esc(pct(a200Quote.changePercent))}</div></div>`;
@@ -214,6 +217,51 @@ function miningCommodityGroup(commodities) {
   const primary = commodities?.primary?.trim();
   if (!primary) return "Not Specified";
   return primary.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
+function squarifyTreemap(items, width, height) {
+  const sorted = [...items].sort((a, b) => b.weight - a.weight);
+  const totalWeight = sorted.reduce((sum, item) => sum + item.weight, 0);
+  const areas = sorted.map((item) => width * height * item.weight / totalWeight);
+  const tiles = [];
+  let x = 0, y = 0;
+  for (let start = 0; start < sorted.length;) {
+    const vertical = width >= height;
+    const side = vertical ? height : width;
+    const worstRatio = (area, smallest) => {
+      const thickness = area / side;
+      return Math.max(areas[start] / thickness ** 2, thickness ** 2 / smallest);
+    };
+    // Add items to the strip only while the worst aspect ratio improves.
+    let area = areas[start];
+    let end = start + 1;
+    while (end < areas.length && worstRatio(area + areas[end], areas[end]) <= worstRatio(area, areas[end - 1])) {
+      area += areas[end];
+      end += 1;
+    }
+    const thickness = end === sorted.length ? (vertical ? width : height) : area / side;
+    let offset = 0;
+    for (let index = start; index < end; index += 1) {
+      const length = index === end - 1 ? side - offset : side * (areas[index] / area);
+      tiles.push({
+        ...sorted[index],
+        x: vertical ? x : x + offset,
+        y: vertical ? y + offset : y,
+        width: vertical ? thickness : length,
+        height: vertical ? length : thickness,
+      });
+      offset += length;
+    }
+    if (vertical) {
+      x += thickness;
+      width -= thickness;
+    } else {
+      y += thickness;
+      height -= thickness;
+    }
+    start = end;
+  }
+  return tiles;
 }
 
 function miningHeatmapPanel(data, title) {
@@ -232,30 +280,27 @@ function miningHeatmapPanel(data, title) {
     group.stocks.push({ ...stock, weight });
   }
 
-  const height = 900;
-  const sortedGroups = [...groups.values()].sort((a, b) => b.weight - a.weight);
-  const rows = [sortedGroups.slice(0, 2), sortedGroups.slice(2, 6)].filter((row) => row.length);
-  // Balance the lower rows so a small remainder doesn't stretch across the map.
-  for (let index = 6; index < sortedGroups.length;) {
-    const remaining = sortedGroups.length - index;
-    const columns = Math.ceil(remaining / Math.ceil(remaining / 5));
-    rows.push(sortedGroups.slice(index, index + columns));
-    index += columns;
-  }
-  const totalWeight = sortedGroups.reduce((sum, group) => sum + group.weight, 0);
-  // Give the smaller commodity rows enough room for headings and tile labels.
-  const minimumHeight = Math.min(70, height / Math.max(rows.length, 1));
-  const blocks = rows.map((row, rowIndex) => {
-    const rowWeight = row.reduce((sum, group) => sum + group.weight, 0);
-    const rowHeight = minimumHeight + (height - minimumHeight * rows.length) * rowWeight / totalWeight;
-    return heatmapGroupRow(row, rowIndex, rowHeight, { showTooltips: true, reserveHeadingSpace: true });
+  const width = 1180, height = 900;
+  const blocks = squarifyTreemap(groups.values(), width, height).map((group) => {
+    const tiles = squarifyTreemap(group.stocks, group.width, group.height).map((stock) =>
+      heatmapStockTile({
+        ...stock,
+        x: stock.x / group.width * 100,
+        y: stock.y / group.height * 100,
+        width: stock.width / group.width * 100,
+        height: stock.height / group.height * 100,
+      }, group.width, group.height, { showTooltips: true, reserveHeadingSpace: true }),
+    ).join("");
+    return `<div class="snapshot-mining-heatmap-group" title="${esc(group.name)}" style="position:absolute;left:${group.x.toFixed(3)}px;top:${group.y.toFixed(3)}px;width:${group.width.toFixed(3)}px;height:${group.height.toFixed(3)}px;outline:1px solid #fff;outline-offset:-1px;overflow:hidden">${heatmapGroupHeading(group.name)}${tiles}</div>`;
   }).join("");
   const coverage = data.coverage;
   const coverageNote = coverage && coverage.available < coverage.expected
     ? ` Showing ${coverage.available} of ${coverage.expected} Materials stocks.`
     : "";
   const subtitle = `<p style="margin:0 0 8px;color:#667481;font-size:14px;line-height:20px">Grouped by commodity. Tile size uses the square root of market cap.${esc(coverageNote)}</p>`;
-  const body = blocks || '<div style="padding:30px;color:#7b8793;font-size:12px;line-height:17px">No Materials heatmap data.</div>';
+  const body = blocks
+    ? `<div style="position:relative;width:${width}px;height:${height}px">${blocks}</div>`
+    : '<div style="padding:30px;color:#7b8793;font-size:12px;line-height:17px">No Materials heatmap data.</div>';
   return shell(title, `${sectionTitle(title)}${subtitle}<div class="snapshot-heatmap-tiles" style="font-size:0;line-height:0;overflow:hidden">${body}</div>`, "1:1");
 }
 function socialDate(value) { const d = new Date(value); return Number.isNaN(d) ? "" : new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", day: "2-digit", month: "short" }).format(d); }
