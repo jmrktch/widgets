@@ -138,12 +138,30 @@ function canonicalSectorName(value) { const text = String(value || "").toLowerCa
 function splitTreemap(items, x, y, width, height, horizontal = false) { if (!items.length) return []; if (items.length === 1) return [{ ...items[0], x, y, width, height }]; const sorted = [...items].sort((a, b) => (num(b.weight) || 0) - (num(a.weight) || 0)); const total = sorted.reduce((sum, item) => sum + (num(item.weight) || 0), 0); if (!total) { const size = horizontal ? width / sorted.length : height / sorted.length; return sorted.flatMap((item, index) => horizontal ? splitTreemap([item], x + index * size, y, size, height, !horizontal) : splitTreemap([item], x, y + index * size, width, size, !horizontal)); } let splitIndex = 1, running = num(sorted[0].weight) || 0; for (let index = 1; index < sorted.length - 1; index += 1) { const next = running + (num(sorted[index].weight) || 0); if (Math.abs(total / 2 - next) > Math.abs(total / 2 - running)) break; running = next; splitIndex = index + 1; } const first = sorted.slice(0, splitIndex), second = sorted.slice(splitIndex), firstShare = running / total; if (horizontal) { const firstWidth = width * firstShare; return [...splitTreemap(first, x, y, firstWidth, height, !horizontal), ...splitTreemap(second, x + firstWidth, y, width - firstWidth, height, !horizontal)]; } const firstHeight = height * firstShare; return [...splitTreemap(first, x, y, width, firstHeight, !horizontal), ...splitTreemap(second, x, y + firstHeight, width, height - firstHeight, !horizontal)]; }
 function weightedWidths(items, minWidth) { const total = items.reduce((sum, item) => sum + (num(item.weight) || 0), 0); const raw = items.map((item) => total ? ((num(item.weight) || 0) / total) * 100 : 100 / items.length); const lockedTotal = raw.reduce((sum, width) => sum + Math.min(width, minWidth), 0); if (lockedTotal >= 100) return items.map(() => 100 / items.length); const flexibleTotal = raw.reduce((sum, width) => sum + Math.max(0, width - minWidth), 0) || 1, remaining = 100 - items.length * minWidth; return raw.map((width) => minWidth + (Math.max(0, width - minWidth) / flexibleTotal) * remaining); }
 function heatmapTextSize(widthPct, heightPct, sectorWidthPct, rowHeightPx) { const widthPx = 1200 * (sectorWidthPct / 100) * (widthPct / 100), heightPx = rowHeightPx * (heightPct / 100); if (widthPx < 48 || heightPx < 32) return { show: false, showPercent: false, fontSize: 0 }; if (widthPx < 64 || heightPx < 42) return { show: true, showPercent: false, fontSize: 13 }; if (widthPx < 82 || heightPx < 54) return { show: true, showPercent: true, fontSize: 14 }; return { show: true, showPercent: true, fontSize: 15 }; }
-function heatmapStockTile(stock, sectorWidth, rowHeight, showTooltip = false) {
-  const text = heatmapTextSize(stock.width, stock.height, sectorWidth, rowHeight);
+const HEATMAP_HEADING_BOTTOM = 26; // 4px offset, 18px line height and 4px padding
+function heatmapStockTile(stock, sectorWidth, rowHeight, { showTooltips, reserveHeadingSpace }) {
+  const headingInset = reserveHeadingSpace ? Math.max(0, HEATMAP_HEADING_BOTTOM - rowHeight * stock.y / 100) : 0;
+  const labelHeight = stock.height - headingInset * 100 / (rowHeight || 1);
+  const text = heatmapTextSize(stock.width, labelHeight, sectorWidth, rowHeight);
   const label = text.show ? `<strong style="display:block;color:#111b24;font-size:${text.fontSize}px;line-height:${Math.max(text.fontSize + 1, 14)}px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(stock.code)}</strong>${text.showPercent ? `<em style="display:block;color:#111b24;font-size:${Math.min(13, Math.max(text.fontSize - 2, 12))}px;line-height:${Math.max(text.fontSize - 1, 13)}px;font-style:normal;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(pct(stock.changePercent))}</em>` : ""}` : "";
-  const tooltip = showTooltip ? ` title="${esc(`${stock.code} ${pct(stock.changePercent)}`)}"` : "";
-  return `<span${tooltip} style="position:absolute;box-sizing:border-box;left:${stock.x.toFixed(3)}%;top:${stock.y.toFixed(3)}%;width:${stock.width.toFixed(3)}%;height:${stock.height.toFixed(3)}%;border:1px solid rgba(255,255,255,.72);padding:0;overflow:hidden;background:${heatColor(stock.changePercent)}"><span style="display:table;width:100%;height:100%"><span style="display:table-cell;vertical-align:middle;text-align:center;padding:3px">${label}</span></span></span>`;
+  const tooltip = showTooltips ? ` title="${esc(`${stock.code} ${pct(stock.changePercent)}`)}"` : "";
+  const padding = headingInset && label ? `${Math.ceil(headingInset) + 3}px 3px 3px` : "3px";
+  return `<span${tooltip} style="position:absolute;box-sizing:border-box;left:${stock.x.toFixed(3)}%;top:${stock.y.toFixed(3)}%;width:${stock.width.toFixed(3)}%;height:${stock.height.toFixed(3)}%;border:1px solid rgba(255,255,255,.72);padding:0;overflow:hidden;background:${heatColor(stock.changePercent)}"><span style="display:table;width:100%;height:100%"><span style="display:table-cell;vertical-align:middle;text-align:center;padding:${padding}">${label}</span></span></span>`;
 }
+function heatmapGroupRow(groups, rowIndex, rowHeight, { tileLimit, showTooltips = false, reserveHeadingSpace = false } = {}) {
+  const widths = weightedWidths(groups, rowIndex === 0 ? 34 : rowIndex === 1 ? 15 : 12);
+  const columns = groups.map((group, index) => {
+    const width = widths[index];
+    const stocks = tileLimit === undefined ? group.stocks : group.stocks.slice(0, tileLimit);
+    const tiles = splitTreemap(stocks, 0, 0, 100, 100)
+      .map((stock) => heatmapStockTile(stock, width, rowHeight, { showTooltips, reserveHeadingSpace }))
+      .join("");
+    const tooltip = showTooltips ? ` title="${esc(group.name)}"` : "";
+    return `<td${tooltip} valign="top" style="width:${width.toFixed(3)}%;height:${rowHeight.toFixed(0)}px;border:1px solid #fff;vertical-align:top"><div style="position:relative;width:100%;height:${rowHeight.toFixed(0)}px;overflow:hidden"><div style="position:absolute;top:4px;left:4px;z-index:3;max-width:90%;padding:2px 4px;background:rgba(255,255,255,.64);color:#111b24;font-size:15px;line-height:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(group.name)}</div>${tiles}</div></td>`;
+  }).join("");
+  return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="width:100%;height:${rowHeight.toFixed(0)}px;border-collapse:collapse;table-layout:fixed"><tr>${columns}</tr></table>`;
+}
+
 function heatmapPanel(data) {
   const sectors = Array.isArray(data?.sectors) ? data.sectors : [], stocks = Array.isArray(data?.stocks) ? data.stocks : sectors.flatMap((sector) => sector.stocks || []);
   const indexWeight = stocks.reduce((sum, stock) => sum + (num(stock.marketCap ?? stock.weight) || 0), 0) || 1;
@@ -168,7 +186,10 @@ function heatmapPanel(data) {
   // Reserve space for the header and the fixed bottom disclaimer inside the
   // square canvas.  The previous 1075px treemap painted underneath the footer.
   const totalWeight = rows.flat().reduce((sum, sector) => sum + sector.weight, 0) || 1, treemapHeight = 900;
-  const blocks = rows.map((row, rowIndex) => { const rowWeight = row.reduce((sum, sector) => sum + sector.weight, 0), rowHeight = treemapHeight * (rowWeight / totalWeight), widths = weightedWidths(row, rowIndex === 0 ? 34 : rowIndex === 1 ? 15 : 12); const sectorHtml = row.map((sector, sectorIndex) => { const sectorWidth = widths[sectorIndex], tiles = splitTreemap(sector.stocks.slice(0, 34), 0, 0, 100, 100, false).map((stock) => heatmapStockTile(stock, sectorWidth, rowHeight)).join(""); return `<td valign="top" style="width:${sectorWidth.toFixed(3)}%;height:${rowHeight.toFixed(0)}px;border:1px solid #fff;vertical-align:top"><div style="position:relative;width:100%;height:${rowHeight.toFixed(0)}px;overflow:hidden"><div style="position:absolute;top:4px;left:4px;z-index:3;max-width:90%;padding:2px 4px;background:rgba(255,255,255,.64);color:#111b24;font-size:15px;line-height:18px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sector.name)}</div>${tiles}</div></td>`; }).join(""); return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="width:100%;height:${rowHeight.toFixed(0)}px;border-collapse:collapse;table-layout:fixed"><tr>${sectorHtml}</tr></table>`; }).join("");
+  const blocks = rows.map((row, rowIndex) => {
+    const rowWeight = row.reduce((sum, sector) => sum + sector.weight, 0);
+    return heatmapGroupRow(row, rowIndex, treemapHeight * (rowWeight / totalWeight), { tileLimit: 34 });
+  }).join("");
   const arrow = a200Change > 0 ? "▲" : a200Change < 0 ? "▼" : "";
   const header = `<div style="margin:0 0 7px;text-align:center"><div style="display:inline-block;margin:0 0 3px;padding:2px 6px;color:#17212b;font-size:17px;line-height:23px;font-weight:700;border:1px solid #111111">A200, Solactive Australia 200 Index</div><div style="color:${changeColor};font-size:15px;line-height:20px;font-weight:400">${esc(price(a200Price))}&nbsp;&nbsp;${arrow ? `${arrow} ` : ""}${esc(signed(a200Change))}&nbsp;&nbsp;${esc(pct(a200Quote.changePercent))}</div></div>`;
   const title = "Australian Top 200 Heatmap";
@@ -200,27 +221,21 @@ function miningHeatmapPanel(data, title) {
 
   const height = 900;
   const sortedGroups = [...groups.values()].sort((a, b) => b.weight - a.weight);
-  const rows = sortedGroups.length ? [sortedGroups.slice(0, 2)] : [];
-  for (let index = 2; index < sortedGroups.length; index += 7) {
-    rows.push(sortedGroups.slice(index, index + 7));
+  const rows = [sortedGroups.slice(0, 2), sortedGroups.slice(2, 6)].filter((row) => row.length);
+  // Balance the lower rows so a small remainder doesn't stretch across the map.
+  for (let index = 6; index < sortedGroups.length;) {
+    const remaining = sortedGroups.length - index;
+    const columns = Math.ceil(remaining / Math.ceil(remaining / 5));
+    rows.push(sortedGroups.slice(index, index + columns));
+    index += columns;
   }
   const totalWeight = sortedGroups.reduce((sum, group) => sum + group.weight, 0);
-  // Keep smaller groups readable in the JPEG while using square-root weights for their tiles.
-  const minimumHeight = Math.min(140, height / Math.max(rows.length, 1));
-  const headerHeight = 42;
-  const blocks = rows.map((row) => {
+  // Give the smaller commodity rows enough room for headings and tile labels.
+  const minimumHeight = Math.min(70, height / Math.max(rows.length, 1));
+  const blocks = rows.map((row, rowIndex) => {
     const rowWeight = row.reduce((sum, group) => sum + group.weight, 0);
     const rowHeight = minimumHeight + (height - minimumHeight * rows.length) * rowWeight / totalWeight;
-    const widths = weightedWidths(row, 10);
-    const columns = row.map((group, index) => {
-      const width = widths[index];
-      const tileHeight = rowHeight - headerHeight;
-      const tiles = splitTreemap(group.stocks, 0, 0, 100, 100, width * 12 > tileHeight)
-        .map((stock) => heatmapStockTile(stock, width, tileHeight, true))
-        .join("");
-      return `<td title="${esc(group.name)}" valign="top" style="width:${width.toFixed(3)}%;border:1px solid #fff;padding:0"><div style="box-sizing:border-box;height:${headerHeight}px;padding:4px 6px;background:#e7e9ec;display:flex;align-items:center;color:#111b24;font-size:14px;line-height:16px;font-weight:700">${esc(group.name)}</div><div style="position:relative;height:${tileHeight.toFixed(2)}px;overflow:hidden">${tiles}</div></td>`;
-    }).join("");
-    return `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed"><tr>${columns}</tr></table>`;
+    return heatmapGroupRow(row, rowIndex, rowHeight, { showTooltips: true, reserveHeadingSpace: true });
   }).join("");
   const coverage = data.coverage;
   const coverageNote = coverage && coverage.available < coverage.expected
