@@ -73,10 +73,8 @@ html.dark [style*="color:#5d6b78"],html.dark [style*="color:#667481"],html.dark 
 html.dark [style*="color:#174889"]{color:#8ec2ff!important}
 html.dark [style*="color:#137a4b"],html.dark [style*="color:#138756"],html.dark [style*="color:#158b5b"]{color:#47bd86!important}
 html.dark [style*="color:#c23a31"],html.dark [style*="color:#c8463a"],html.dark [style*="color:#d34e41"]{color:#ff745f!important}
-html.dark [style*="background:#3EAA77"],html.dark [style*="background:#7FC0A1"],html.dark [style*="background:#BDDACB"],html.dark [style*="background:#C8DDD2"],html.dark [style*="background:#D2DDD7"]{background:#47bd86!important}
-html.dark [style*="background:#FF745F"],html.dark [style*="background:#F3A093"],html.dark [style*="background:#F7B3A8"],html.dark [style*="background:#F3BCB3"],html.dark [style*="background:#E9CEC9"]{background:#ff745f!important}
-html.dark [style*="background:#E0E0E0"]{background:#3c3b42!important}
-html.dark .snapshot-heatmap-tiles :is(strong,em){color:#000!important}
+html.dark .snapshot-heatmap-tile{background:var(--heatmap-dark-background)!important}
+html.dark .snapshot-heatmap-tile :is(strong,em){color:var(--heatmap-dark-text)!important}
 html.dark [style*="stroke:#aab5bf"]{stroke:#777d86!important}
 html.dark [stroke="#138756"]{stroke:#47bd86!important}
 html.dark [stroke="#c8463a"]{stroke:#ff745f!important}
@@ -133,7 +131,21 @@ function mediaPanel(data) {
   return shell("Media Snapshot", `${sectionTitle("Media Snapshot")}<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width:100%;border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt"><tbody>${body}</tbody></table>`, "16:9");
 }
 
-function heatColor(value) { const n = num(value) || 0; if (n === 0) return "#E0E0E0"; if (n >= 2) return "#3EAA77"; if (n >= 1.5) return "#7FC0A1"; if (n >= 1) return "#BDDACB"; if (n >= 0.5) return "#C8DDD2"; if (n > 0) return "#D2DDD7"; if (n <= -2) return "#FF745F"; if (n <= -1.5) return "#F3A093"; if (n <= -1) return "#F7B3A8"; if (n <= -0.5) return "#F3BCB3"; return "#E9CEC9"; }
+const HEATMAP_FLAT_COLORS = ["#E0E0E0", "#3c3b42", "#fff"];
+const HEATMAP_COLOR_BANDS = [
+  // Each palette contains the light background, dark background and highest-contrast dark text.
+  { min: 2, up: ["#3EAA77", "#47bd86", "#000"], down: ["#FF745F", "#ff745f", "#000"] },
+  { min: 1.5, up: ["#7FC0A1", "#44996b", "#000"], down: ["#F3A093", "#cf6a5b", "#000"] },
+  { min: 1, up: ["#BDDACB", "#3c7959", "#fff"], down: ["#F7B3A8", "#99574f", "#fff"] },
+  { min: 0.5, up: ["#C8DDD2", "#345e49", "#fff"], down: ["#F3BCB3", "#714848", "#fff"] },
+  { min: 0, up: ["#D2DDD7", "#30483e", "#fff"], down: ["#E9CEC9", "#523c3c", "#fff"] },
+];
+function heatmapColors(value) {
+  const change = num(value) || 0;
+  if (change === 0) return HEATMAP_FLAT_COLORS;
+  const band = HEATMAP_COLOR_BANDS.find(({ min }) => Math.abs(change) >= min);
+  return change > 0 ? band.up : band.down;
+}
 function canonicalSectorName(value) { const text = String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, ""); if (text.includes("financial")) return "Financials"; if (text.includes("material")) return "Materials"; if (text.includes("health")) return "Health Care"; if (text.includes("consumerdiscretionary")) return "Consumer Discretionary"; if (text.includes("realestate")) return "Real Estate"; if (text.includes("energy")) return "Energy"; if (text.includes("industrial")) return "Industrials"; if (text.includes("communication")) return "Communication"; if (text.includes("consumerstaple")) return "Consumer Staples"; if (text.includes("information") || text.includes("technology")) return "Information"; if (text.includes("utilit")) return "Utilities"; return "Unknown"; }
 function splitTreemap(items, x, y, width, height, horizontal = false) { if (!items.length) return []; if (items.length === 1) return [{ ...items[0], x, y, width, height }]; const sorted = [...items].sort((a, b) => (num(b.weight) || 0) - (num(a.weight) || 0)); const total = sorted.reduce((sum, item) => sum + (num(item.weight) || 0), 0); if (!total) { const size = horizontal ? width / sorted.length : height / sorted.length; return sorted.flatMap((item, index) => horizontal ? splitTreemap([item], x + index * size, y, size, height, !horizontal) : splitTreemap([item], x, y + index * size, width, size, !horizontal)); } let splitIndex = 1, running = num(sorted[0].weight) || 0; for (let index = 1; index < sorted.length - 1; index += 1) { const next = running + (num(sorted[index].weight) || 0); if (Math.abs(total / 2 - next) > Math.abs(total / 2 - running)) break; running = next; splitIndex = index + 1; } const first = sorted.slice(0, splitIndex), second = sorted.slice(splitIndex), firstShare = running / total; if (horizontal) { const firstWidth = width * firstShare; return [...splitTreemap(first, x, y, firstWidth, height, !horizontal), ...splitTreemap(second, x + firstWidth, y, width - firstWidth, height, !horizontal)]; } const firstHeight = height * firstShare; return [...splitTreemap(first, x, y, width, firstHeight, !horizontal), ...splitTreemap(second, x, y + firstHeight, width, height - firstHeight, !horizontal)]; }
 function weightedWidths(items, minWidth) { const total = items.reduce((sum, item) => sum + (num(item.weight) || 0), 0); const raw = items.map((item) => total ? ((num(item.weight) || 0) / total) * 100 : 100 / items.length); const lockedTotal = raw.reduce((sum, width) => sum + Math.min(width, minWidth), 0); if (lockedTotal >= 100) return items.map(() => 100 / items.length); const flexibleTotal = raw.reduce((sum, width) => sum + Math.max(0, width - minWidth), 0) || 1, remaining = 100 - items.length * minWidth; return raw.map((width) => minWidth + (Math.max(0, width - minWidth) / flexibleTotal) * remaining); }
@@ -146,7 +158,8 @@ function heatmapStockTile(stock, sectorWidth, rowHeight, { showTooltips, reserve
   const label = text.show ? `<strong style="display:block;color:#111b24;font-size:${text.fontSize}px;line-height:${Math.max(text.fontSize + 1, 14)}px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(stock.code)}</strong>${text.showPercent ? `<em style="display:block;color:#111b24;font-size:${Math.min(13, Math.max(text.fontSize - 2, 12))}px;line-height:${Math.max(text.fontSize - 1, 13)}px;font-style:normal;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(pct(stock.changePercent))}</em>` : ""}` : "";
   const tooltip = showTooltips ? ` title="${esc(`${stock.code} ${pct(stock.changePercent)}`)}"` : "";
   const padding = headingInset && label ? `${Math.ceil(headingInset) + 3}px 3px 3px` : "3px";
-  return `<span${tooltip} style="position:absolute;box-sizing:border-box;left:${stock.x.toFixed(3)}%;top:${stock.y.toFixed(3)}%;width:${stock.width.toFixed(3)}%;height:${stock.height.toFixed(3)}%;border:1px solid rgba(255,255,255,.72);padding:0;overflow:hidden;background:${heatColor(stock.changePercent)}"><span style="display:table;width:100%;height:100%"><span style="display:table-cell;vertical-align:middle;text-align:center;padding:${padding}">${label}</span></span></span>`;
+  const [lightBackground, darkBackground, darkText] = heatmapColors(stock.changePercent);
+  return `<span class="snapshot-heatmap-tile"${tooltip} style="position:absolute;box-sizing:border-box;left:${stock.x.toFixed(3)}%;top:${stock.y.toFixed(3)}%;width:${stock.width.toFixed(3)}%;height:${stock.height.toFixed(3)}%;border:1px solid rgba(255,255,255,.72);padding:0;overflow:hidden;background:${lightBackground};--heatmap-dark-background:${darkBackground};--heatmap-dark-text:${darkText}"><span style="display:table;width:100%;height:100%"><span style="display:table-cell;vertical-align:middle;text-align:center;padding:${padding}">${label}</span></span></span>`;
 }
 function heatmapGroupRow(groups, rowIndex, rowHeight, { tileLimit, showTooltips = false, reserveHeadingSpace = false } = {}) {
   const widths = weightedWidths(groups, rowIndex === 0 ? 34 : rowIndex === 1 ? 15 : 12);
